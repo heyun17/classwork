@@ -1,0 +1,6 @@
+.env
+.venv/
+__pycache__/
+fss_sample.json
+fss_deposit.json
+finance.db

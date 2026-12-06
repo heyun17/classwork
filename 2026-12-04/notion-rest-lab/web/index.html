@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>금융상품 검색</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: sans-serif; max-width: 1440px;
+         margin: 32px auto; padding: 16px; color: #203040; }
+  .cards, .search-form { display: flex; gap: 12px; flex-wrap: wrap; }
+  .card { flex: 1 1 150px; background: #f1f5f9;
+          border-radius: 8px; padding: 16px; }
+  .card strong { display: block; font-size: 26px; margin-top: 8px; }
+  .search-form { margin: 20px 0; align-items: center; }
+  input, select, button { padding: 10px; border: 1px solid #cbd5e1;
+                          border-radius: 5px; font: inherit; max-width: 100%; }
+  button { background: #2456a5; color: white; cursor: pointer; }
+  progress { width: 100%; max-width: 320px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px; border-bottom: 1px solid #ddd; text-align: left; }
+  th { background: #f1f5f9; }
+  small { color: #526477; }
+  /* 왼쪽 검색 화면, 오른쪽 챗봇 패널 */
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 350px;
+            gap: 24px; align-items: start; }
+  main { min-width: 0; }
+  .chat-panel { border: 1px solid #cbd5e1; border-radius: 12px;
+                padding: 18px; position: sticky; top: 16px;
+                background: #fff; }
+  .chat-panel h2 { margin: 0 0 6px; font-size: 20px; }
+  .chat-status { font-size: 13px; color: #526477; }
+  .chat-log { height: 380px; overflow-y: auto; display: flex;
+              flex-direction: column; gap: 10px; padding: 12px;
+              background: #f1f5f9; border-radius: 8px; }
+  .message { max-width: 92%; padding: 10px 12px; border-radius: 10px;
+             white-space: pre-wrap; overflow-wrap: anywhere;
+             line-height: 1.5; font-size: 14px; }
+  .assistant { align-self: flex-start; background: white;
+               border: 1px solid #dce3eb; }
+  .user { align-self: flex-end; background: #2456a5; color: white; }
+  #chat-form { display: flex; gap: 8px; margin-top: 12px; }
+  #chat-input { flex: 1; min-width: 0; }
+  #chat-send:disabled { opacity: .55; cursor: wait; }
+  @media (max-width: 900px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    .chat-panel { position: static; }
+  }
+</style>
+</head>
+<body>
+<h1>금융상품 검색 대시보드</h1>
+<p>금융감독원에서 수집한 예금·적금 데이터 조회</p>
+
+<div class="layout">
+<main>
+<div class="cards">
+  <div class="card">전체 상품<strong>{{ deposit + saving }}</strong></div>
+  <div class="card">예금<strong>{{ deposit }}</strong></div>
+  <div class="card">적금<strong>{{ saving }}</strong></div>
+</div>
+
+<p>예금 <progress value="{{ deposit }}" max="{{ [deposit + saving, 1]|max }}"></progress>
+   적금 <progress value="{{ saving }}" max="{{ [deposit + saving, 1]|max }}"></progress></p>
+
+<form class="search-form" method="get" action="/">
+  <select name="kind" aria-label="상품유형">
+    <option value="">전체 유형</option>
+    {% for k in ["예금", "적금"] %}
+    <option value="{{ k }}" {% if kind == k %}selected{% endif %}>{{ k }}</option>
+    {% endfor %}
+  </select>
+  <input name="keyword" value="{{ keyword }}" placeholder="은행명 또는 상품명"
+         aria-label="검색어">
+  <input type="number" name="term" min="0" value="{{ term }}"
+         aria-label="가입 기간(개월)" title="0은 전체 기간">
+  <select name="sort" aria-label="금리 정렬">
+    <option value="max" {% if sort == "max" %}selected{% endif %}>최고 우대금리순</option>
+    <option value="base" {% if sort == "base" %}selected{% endif %}>기본금리순</option>
+  </select>
+  <button type="submit">검색</button>
+  <a href="/">초기화</a>
+</form>
+
+<p>가입 기간: 0은 전체 · 검색 결과 {{ rows|length }}개 옵션 (최대 100개)</p>
+<div class="table-wrap">
+<table>
+  <thead><tr>
+    <th>유형</th><th>은행</th><th>상품명</th><th>기간</th>
+    <th>기본금리(%)</th><th>최고 우대금리(%)</th>
+  </tr></thead>
+  <tbody>
+  {% for r in rows %}
+  <tr>
+    <td>{{ r.product_type }}</td><td>{{ r.kor_co_nm }}</td>
+    <td>{{ r.fin_prdt_nm }}</td><td>{{ r.save_trm }}개월</td>
+    <td>{{ r.intr_rate if r.intr_rate is not none else "-" }}</td>
+    <td>{{ r.intr_rate2 if r.intr_rate2 is not none else "-" }}</td>
+  </tr>
+  {% else %}
+  <tr><td colspan="6">검색 결과 없음</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<p><small>교육용 수집 데이터입니다. 최고 우대금리는 조건 충족 시 적용될 수 있습니다.
+전체 상품 수와 검색된 금리 옵션 수는 서로 다릅니다.</small></p>
+</main>
+
+<aside class="chat-panel" aria-label="AI 금융상품 챗봇">
+  <h2>AI 금융상품 챗봇</h2>
+  <p class="chat-status">현재 검색 결과를 기반으로 답변합니다 (최대 30개 옵션).</p>
+  <div id="chat-log" class="chat-log" role="log" aria-live="polite">
+    <div class="message assistant">안녕하세요! 원하는 상품을 왼쪽에서 검색한 후 질문해 주세요. 예: 기본금리와 최고 우대금리 차이는?</div>
+  </div>
+  <p id="chat-status" class="chat-status" role="status">질문을 입력하세요.</p>
+  <form id="chat-form">
+    <input id="chat-input" type="text" maxlength="1000"
+           placeholder="질문을 입력하세요" aria-label="챗봇 질문" required>
+    <button id="chat-send" type="submit">전송</button>
+  </form>
+  <p><small>교육용 AI 답변입니다. 상품 가입 조건은 금융회사에서 확인하세요.</small></p>
+</aside>
+</div>
+
+<script>
+  const form = document.getElementById("chat-form");
+  const input = document.getElementById("chat-input");
+  const log = document.getElementById("chat-log");
+  const send = document.getElementById("chat-send");
+  const statusText = document.getElementById("chat-status");
+
+  function addMessage(role, text) {
+    const bubble = document.createElement("div");
+    bubble.className = "message " + role;
+    // AI 응답 및 사용자 입력을 HTML로 해석하지 않는다.
+    bubble.textContent = text;
+    log.appendChild(bubble);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();  // 화면 새로고침 방지
+    const message = input.value.trim();
+    if (!message || send.disabled) return;
+
+    // 실제 적용된 검색 조건을 질문과 함께 서버로 보낸다.
+    const query = new URLSearchParams(location.search);
+    const body = {
+      message,
+      kind: query.get("kind") || "",
+      keyword: query.get("keyword") || "",
+      term: Number(query.get("term") || 0),
+      sort: query.get("sort") || "max"
+    };
+
+    addMessage("user", message);
+    input.value = "";
+    send.disabled = true;
+    statusText.textContent = "AI 답변 생성 중...";
+
+    try {
+      const response = await fetch("/api/chat", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body)
+      });
+      if (!response.ok) throw new Error("AI 요청 실패");
+      const data = await response.json();
+      addMessage("assistant", data.answer);
+      statusText.textContent = "답변 완료";
+    } catch (error) {
+      addMessage("assistant", "AI 응답을 받지 못했습니다. 서버 상태와 API 키를 확인해 주세요.");
+      statusText.textContent = "요청 실패";
+    } finally {
+      send.disabled = false;
+      input.focus();
+    }
+  });
+</script>
+</body>
+</html>

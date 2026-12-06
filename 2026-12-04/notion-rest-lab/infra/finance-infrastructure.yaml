@@ -1,0 +1,337 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Finance Web and AI infrastructure
+
+Parameters:
+  SnapshotBucket:
+    Type: String
+  AmiId:
+    Type: AWS::EC2::Image::Id
+  RootDevice:
+    Type: String
+
+Resources:
+
+  # VPC
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - {Key: Name, Value: finance-vpc}
+
+  # Subnets
+  WebSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.10.0/24
+      AvailabilityZone: ap-northeast-2a
+      MapPublicIpOnLaunch: true
+      Tags:
+        - {Key: Name, Value: finance-web-subnet}
+
+  AiSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.20.0/24
+      AvailabilityZone: ap-northeast-2a
+      MapPublicIpOnLaunch: true
+      Tags:
+        - {Key: Name, Value: finance-ai-subnet}
+
+  # Internet Gateway
+  IGW:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - {Key: Name, Value: finance-igw}
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref IGW
+
+  # Route Tables
+  WebRT:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - {Key: Name, Value: finance-web-rt}
+
+  AiRT:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - {Key: Name, Value: finance-ai-rt}
+
+  WebRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref WebRT
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref IGW
+
+  AiRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref AiRT
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref IGW
+
+  WebAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref WebSubnet
+      RouteTableId: !Ref WebRT
+
+  AiAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref AiSubnet
+      RouteTableId: !Ref AiRT
+
+  # S3 Gateway Endpoint
+  S3Endpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: !Ref VPC
+      VpcEndpointType: Gateway
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds:
+        - !Ref WebRT
+        - !Ref AiRT
+
+  # Security Groups
+  WebSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: finance-web-sg
+      GroupDescription: Web server security group
+      VpcId: !Ref VPC
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - {Key: Name, Value: finance-web-sg}
+
+  AiSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: finance-ai-sg
+      GroupDescription: AI server security group
+      VpcId: !Ref VPC
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - {Key: Name, Value: finance-ai-sg}
+
+  WebToAi:
+    Type: AWS::EC2::SecurityGroupEgress
+    Properties:
+      GroupId: !Ref WebSG
+      DestinationSecurityGroupId: !Ref AiSG
+      IpProtocol: tcp
+      FromPort: 8001
+      ToPort: 8001
+
+  AiFromWeb:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref AiSG
+      SourceSecurityGroupId: !Ref WebSG
+      IpProtocol: tcp
+      FromPort: 8001
+      ToPort: 8001
+
+  # Web IAM Role
+  WebRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: finance-web-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: finance-web-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/finance-web'
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SnapshotBucket}/data/finance.db'
+
+  # AI IAM Role
+  AiRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: finance-ai-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+      Policies:
+        - PolicyName: finance-ai-access
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: '*'
+              - Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:BatchGetImage
+                  - ecr:GetDownloadUrlForLayer
+                Resource: !Sub 'arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/finance-ai'
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${SnapshotBucket}/data/finance.db'
+
+  # Instance Profiles
+  WebProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: finance-web-role
+      Roles:
+        - !Ref WebRole
+
+  AiProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: finance-ai-role
+      Roles:
+        - !Ref AiRole
+
+  # Web EC2
+  WebEC2:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - GatewayAttachment
+      - WebRoute
+      - WebAssociation
+      - S3Endpoint
+      - WebToAi
+      - AiFromWeb
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t3.micro
+      SubnetId: !Ref WebSubnet
+      SecurityGroupIds:
+        - !Ref WebSG
+      IamInstanceProfile: !Ref WebProfile
+      CreditSpecification:
+        CPUCredits: standard
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: !Ref RootDevice
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 15
+            Encrypted: true
+            DeleteOnTermination: true
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -e
+          systemctl enable --now amazon-ssm-agent
+          dnf install -y docker sqlite
+          systemctl enable --now docker
+      Tags:
+        - {Key: Name, Value: finance-web-ec2}
+
+  # AI EC2
+  AiEC2:
+    Type: AWS::EC2::Instance
+    DependsOn:
+      - GatewayAttachment
+      - AiRoute
+      - AiAssociation
+      - S3Endpoint
+      - AiFromWeb
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: t3.micro
+      SubnetId: !Ref AiSubnet
+      SecurityGroupIds:
+        - !Ref AiSG
+      IamInstanceProfile: !Ref AiProfile
+      CreditSpecification:
+        CPUCredits: standard
+      MetadataOptions:
+        HttpTokens: required
+        HttpPutResponseHopLimit: 1
+      BlockDeviceMappings:
+        - DeviceName: !Ref RootDevice
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: 15
+            Encrypted: true
+            DeleteOnTermination: true
+      UserData:
+        Fn::Base64: |
+          #!/bin/bash
+          set -e
+          systemctl enable --now amazon-ssm-agent
+          dnf install -y docker sqlite
+          systemctl enable --now docker
+      Tags:
+        - {Key: Name, Value: finance-ai-ec2}
+
+Outputs:
+  VpcId:
+    Value: !Ref VPC
+  WebSubnetId:
+    Value: !Ref WebSubnet
+  AiSubnetId:
+    Value: !Ref AiSubnet
+  WebSecurityGroupId:
+    Value: !Ref WebSG
+  AiSecurityGroupId:
+    Value: !Ref AiSG
+  WebInstanceId:
+    Value: !Ref WebEC2
+  AiInstanceId:
+    Value: !Ref AiEC2
+  WebPrivateIp:
+    Value: !GetAtt WebEC2.PrivateIp
+  AiPrivateIp:
+    Value: !GetAtt AiEC2.PrivateIp
+  S3EndpointId:
+    Value: !Ref S3Endpoint
+  SnapshotBucket:
+    Value: !Ref SnapshotBucket

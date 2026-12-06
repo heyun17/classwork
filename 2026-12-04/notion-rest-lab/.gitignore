@@ -1,0 +1,24 @@
+# Secrets
+.env
+.env.*
+!.env.example
+# Python environment/cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+# Data and snapshots
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+fss_sample.json
+fss_deposit.json
+*.tmp
+# Operational artifacts
+*.log
+backups/
+reports/
+*.bak
+*.zip
