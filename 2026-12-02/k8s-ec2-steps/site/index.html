@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head><meta charset="utf-8"><title>길동 쇼핑몰</title>
+<style>body{font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px}
+.card{border:1px solid #ddd;border-radius:8px;padding:16px;margin:12px 0}
+pre{background:#f4f4f4;padding:8px;border-radius:4px;white-space:pre-wrap}</style></head>
+<body>
+<h1>길동 쇼핑몰</h1>
+<p>이 화면은 S3 → Pod(nginx)에서 왔습니다. 아래 두 칸은 버튼을 누를 때마다 새로 가져옵니다.</p>
+<div class="card"><b>/api</b> — EC2 안 k3s의 Python Pod <button onclick="load('/api','api')">새로고침</button><pre id="api">-</pre></div>
+<div class="card"><b>/lambda</b> — 서버 없는 Lambda <button onclick="load('/lambda','lambda')">새로고침</button><pre id="lambda">-</pre></div>
+<script>
+async function load(path, id) {
+  const el = document.getElementById(id);
+  try {
+    const r = await fetch(path, {cache: 'no-store'});
+    el.textContent = r.status + ' ' + JSON.stringify(await r.json(), null, 2);
+  } catch (e) { el.textContent = '실패: ' + e; }
+}
+load('/api','api'); load('/lambda','lambda');
+</script>
+</body>
+</html>
